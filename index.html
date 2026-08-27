@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Audio-Reactive Visualizer</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      background-color: #090d16;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      font-family: system-ui, -apple-system, sans-serif;
+      color: #ffffff;
+    }
+
+    canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    .ui-container {
+      position: relative;
+      z-index: 10;
+      text-align: center;
+      background: rgba(15, 23, 42, 0.75);
+      padding: 30px 50px;
+      border-radius: 24px;
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    }
+
+    h1 {
+      font-size: 2rem;
+      margin-bottom: 10px;
+      background: linear-gradient(135deg, #a855f7, #6366f1, #3b82f6);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    p {
+      color: #94a3b8;
+      margin-bottom: 25px;
+      font-size: 0.95rem;
+    }
+
+    .btn-group {
+      display: flex;
+      gap: 15px;
+      justify-content: center;
+    }
+
+    button {
+      padding: 14px 28px;
+      font-size: 1rem;
+      font-weight: 600;
+      color: #ffffff;
+      background: linear-gradient(135deg, #6366f1, #8b5cf6);
+      border: none;
+      border-radius: 50px;
+      cursor: pointer;
+      transition: transform 0.2s, box-shadow 0.2s;
+      box-shadow: 0 4px 15px rgba(99, 102, 241, 0.4);
+    }
+
+    button:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 20px rgba(99, 102, 241, 0.6);
+    }
+
+    button:active {
+      transform: translateY(0);
+    }
+
+    button.mic-btn {
+      background: linear-gradient(135deg, #ec4899, #8b5cf6);
+      box-shadow: 0 4px 15px rgba(236, 72, 153, 0.4);
+    }
+
+    button.mic-btn:hover {
+      box-shadow: 0 6px 20px rgba(236, 72, 153, 0.6);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Visualizer Canvas Background -->
+  <canvas id="visualizer"></canvas>
+
+  <!-- Control UI Card -->
+  <div class="ui-container">
+    <h1>Audio Visualizer</h1>
+    <p>Activate your microphone or play demo sound to start real-time reactive visuals</p>
+    <div class="btn-group">
+      <button id="startMicBtn" class="mic-btn">🎙️ Start Microphone</button>
+      <button id="startDemoBtn">🎵 Start Demo Synth</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('visualizer');
+    const ctx = canvas.getContext('2d');
+
+    function resizeCanvas() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+
+    let audioCtx;
+    let analyser;
+    let dataArray;
+    let bufferLength;
+    let isInitialized = false;
+
+    function initAudio() {
+      if (isInitialized) return;
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 128;
+      bufferLength = analyser.frequencyBinCount;
+      dataArray = new Uint8Array(bufferLength);
+      isInitialized = true;
+    }
+
+    document.getElementById('startMicBtn').addEventListener('click', async () => {
+      initAudio();
+      if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const source = audioCtx.createMediaStreamSource(stream);
+        source.connect(analyser);
+        document.querySelector('.ui-container p').innerText = "Microphone Connected! Speak or play sound nearby.";
+      } catch (err) {
+        alert("Microphone permission denied or not available.");
+      }
+    });
+
+    document.getElementById('startDemoBtn').addEventListener('click', async () => {
+      initAudio();
+      if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+      const osc = audioCtx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(110, audioCtx.currentTime);
+
+      setInterval(() => {
+        const freq = [110, 220, 165, 330][Math.floor(Math.random() * 4)];
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      }, 300);
+
+      osc.connect(analyser);
+      analyser.connect(audioCtx.destination);
+      osc.start();
+      document.querySelector('.ui-container p').innerText = "Demo synth active and feeding real-time audio frequencies!";
+    });
+
+    const particles = [];
+    for (let i = 0; i < 60; i++) {
+      particles.push({
+        x: Math.random() * window.innerWidth,
+        y: Math.random() * window.innerHeight,
+        radius: Math.random() * 3 + 1,
+        angle: Math.random() * Math.PI * 2,
+        speed: Math.random() * 1 + 0.5
+      });
+    }
+
+    function draw() {
+      requestAnimationFrame(draw);
+
+      ctx.fillStyle = 'rgba(9, 13, 22, 0.25)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      let averageFreq = 0;
+
+      if (isInitialized && analyser) {
+        analyser.getByteFrequencyData(dataArray);
+        let sum = 0;
+        for (let i = 0; i < bufferLength; i++) {
+          sum += dataArray[i];
+        }
+        averageFreq = sum / bufferLength;
+      }
+
+      const centerX = canvas.width / 2;
+      const centerY = canvas.height / 2;
+      const baseRadius = 100 + averageFreq * 0.6;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, baseRadius, 0, Math.PI * 2);
+      ctx.strokeStyle = `hsl(${260 + averageFreq * 0.5}, 100%, 65%)`;
+      ctx.lineWidth = 4 + averageFreq * 0.05;
+      ctx.shadowBlur = 30;
+      ctx.shadowColor = `hsl(${260 + averageFreq * 0.5}, 100%, 50%)`;
+      ctx.stroke();
+      ctx.restore();
+
+      if (isInitialized && dataArray) {
+        const bars = bufferLength;
+        const barWidth = 4;
+
+        for (let i = 0; i < bars; i++) {
+          const value = dataArray[i];
+          const barHeight = value * 0.8;
+          const angle = (i / bars) * (Math.PI * 2);
+
+          const x1 = centerX + Math.cos(angle) * baseRadius;
+          const y1 = centerY + Math.sin(angle) * baseRadius;
+          const x2 = centerX + Math.cos(angle) * (baseRadius + barHeight);
+          const y2 = centerY + Math.sin(angle) * (baseRadius + barHeight);
+
+          ctx.strokeStyle = `hsl(${i * 6 + 200}, 100%, ${50 + (value / 255) * 40}%)`;
+          ctx.lineWidth = barWidth;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+        }
+      }
+
+      particles.forEach((p) => {
+        p.angle += 0.01;
+        p.x += Math.cos(p.angle) * (p.speed + averageFreq * 0.02);
+        p.y += Math.sin(p.angle) * (p.speed + averageFreq * 0.02);
+
+        if (p.x < 0) p.x = canvas.width;
+        if (p.x > canvas.width) p.x = 0;
+        if (p.y < 0) p.y = canvas.height;
+        if (p.y > canvas.height) p.y = 0;
+
+        ctx.fillStyle = `rgba(168, 85, 247, ${0.3 + (averageFreq / 255) * 0.7})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius + (averageFreq / 255) * 4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    draw();
+  </script>
+</body>
+</html>
